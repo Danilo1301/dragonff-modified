@@ -42,6 +42,10 @@ Every map import writes `dragonff_collision_debug.log` next to the `.blend` file
 
 Useful to see why a model is missing its collision. The log is only written when the import finishes, so don't cancel with `ESC` if you want the summary.
 
+### Texture fix (black textures)
+
+Textures imported from TXDs are now packed into the `.blend` (when **Pack Images** is on) or linked to the exported PNG (when it's off). Before, some images were left as unpacked generated images, which Blender can turn black when it frees their pixel buffer. Images already used by materials are refilled in place instead of being deleted and recreated.
+
 ### Batch TXD extraction
 
 Extract every texture from all `.txd` files in a folder to PNG images in an output folder (`scene.dff_txd_extract`).

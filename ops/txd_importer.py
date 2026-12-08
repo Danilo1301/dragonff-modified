@@ -17,7 +17,6 @@
 import bpy
 import os
 from PIL import Image as PILImage
-import random
 
 from ..gtaLib import txd
 
@@ -44,7 +43,7 @@ class txd_importer:
         self.file_name = ""
 
     #######################################################
-    def _create_image(name, rgba, width, height, pack=False):
+    def _create_image(name, rgba, width, height, pack=False, existing=None):
         pixels = []
 
         for h in range(height - 1, -1, -1):
@@ -55,17 +54,23 @@ class txd_importer:
                 rgba[offset:offset + width * 4]
             ))
 
-        # Preserve the original DragonFF image datablock.
-        image = bpy.data.images.new(
-            name,
-            width,
-            height,
-            alpha=True
-        )
+        if existing is not None:
+            # Refill an image that is already used by materials, so those
+            # materials keep pointing to it instead of losing the link.
+            image = existing
+            if tuple(image.size) != (width, height):
+                image.scale(width, height)
+        else:
+            image = bpy.data.images.new(
+                name,
+                width,
+                height,
+                alpha=True
+            )
 
         image.pixels = pixels
 
-        # Export a PNG copy without modifying the Blender image.
+        # Export a PNG copy (used by Unity / by the PNG lookup in dff_importer)
         texture_dir = txd_importer.export_directory
 
         if not texture_dir and bpy.data.filepath:
@@ -73,6 +78,8 @@ class txd_importer:
                 os.path.dirname(bpy.data.filepath),
                 "Textures"
             )
+
+        save_path = None
 
         if texture_dir:
             os.makedirs(texture_dir, exist_ok=True)
@@ -85,19 +92,29 @@ class txd_importer:
             )
 
             safe_name = bpy.path.clean_name(texture_name) or "texture"
-            save_path = os.path.join(texture_dir, safe_name + ".png")
+            png_path = os.path.join(texture_dir, safe_name + ".png")
 
             try:
                 png = PILImage.frombytes("RGBA", (width, height), bytes(rgba))
 
-                png.save(save_path, "PNG")
+                png.save(png_path, "PNG")
+                save_path = png_path
 
-                print(f"[TXD] Exported: {save_path}")
+                print(f"[TXD] Exported: {png_path}")
 
             except Exception as error:
                 print(f"[TXD] Failed to export {safe_name}: {error}")
 
-        # Return the original in-memory image used by DragonFF.
+        # A generated image that is neither packed nor backed by a file loses
+        # its pixel buffer when Blender frees it, and comes back black. Make
+        # sure the pixels always have somewhere to be restored from.
+        if pack or not save_path:
+            image.pack()
+        else:
+            image.filepath_raw = save_path
+            image.source = 'FILE'
+            image.reload()
+
         return image
 
     #######################################################
@@ -116,77 +133,19 @@ class txd_importer:
 
                 image = bpy.data.images.get(image_name)
 
-                if image:
-                    print("========== CACHE HIT ==========")
-                    print("Image:", image_name)
-                    print("Path:", image.filepath)
-                    print("Size:", image.size[:])
-
-                    width = image.size[0]
-                    height = image.size[1]
-
-                    # -----------------------------------------
-                    # Verifica alguns pixels aleatórios
-                    # -----------------------------------------
-
-                    is_black = False
-
-                    if width > 0 and height > 0:
-                        pixels = image.pixels
-
-                        for i in range(8):
-                            x = random.randrange(width)
-                            y = random.randrange(height)
-
-                            index = (y * width + x) * 4
-
-                            r = pixels[index]
-                            g = pixels[index + 1]
-                            b = pixels[index + 2]
-
-                            print(
-                                "Pixel:",
-                                x, y,
-                                "RGB:",
-                                r, g, b
-                            )
-
-                            # Se encontrar um pixel com cor,
-                            # consideramos a textura válida.
-                            if r > 0.01 or g > 0.01 or b > 0.01:
-                                is_black = False
-                                break
-
-                            is_black = True
-
-                    # -----------------------------------------
-                    # CACHE ESTÁ PRETO
-                    # -----------------------------------------
-
-                    if is_black:
-                        print("========== BLACK CACHE ==========")
-                        print("Removing:", image_name)
-
-                        bpy.data.images.remove(image)
-                        image = None
-
-                    else:
-                        print("========== CACHE VALID ==========")
-
-                # -----------------------------------------
-                # CACHE MISS / CACHE PRETO
-                # -----------------------------------------
-
-                if not image:
-                    print("========== RECREATING ==========")
-                    print("Image:", image_name)
-
+                # An image is safe to reuse only if its pixels can be
+                # restored (packed, or backed by a file). Old unpacked
+                # generated images may be black: refill them in place.
+                if image and (image.packed_file or image.source == 'FILE'):
+                    pass
+                else:
                     image = txd_importer._create_image(
                         image_name,
                         tex.to_rgba(level),
                         tex.get_width(level),
                         tex.get_height(level),
-                        self.pack
+                        self.pack,
+                        existing=image
                     )
 
                 images.append(image)
