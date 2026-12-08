@@ -90,28 +90,71 @@ class dff_importer:
         self.warning = ""
 
     #######################################################
+    
     def find_texture_image(name):
         self = dff_importer
         from bpy_extras.image_utils import load_image
 
+        normalized_name = os.path.basename(name).strip().lower()
+
+        # 1. Search the original TXD image dictionary.
         if name in self.txd_images:
             return self.txd_images[name][0]
 
+        # 2. Search TXD images ignoring case and path differences.
+        for texture_name, images in self.txd_images.items():
+            if os.path.basename(texture_name).strip().lower() == normalized_name:
+                return images[0]
+
+        # 3. Search already loaded Blender images.
+        for image in bpy.data.images:
+            image_name = image.name.replace("\\", "/").split("/")[-1]
+
+            if image_name.lower() in (
+                normalized_name,
+                normalized_name + ".0"
+            ):
+                if image.has_data:
+                    return image
+
+        # 4. Search exported PNGs.
+        search_paths = [
+            os.path.join(os.path.dirname(self.file_name), "Textures"),
+            os.path.join(
+                os.path.dirname(bpy.data.filepath),
+                "Textures"
+            ) if bpy.data.filepath else ""
+        ]
+
+        for directory in search_paths:
+            if not directory or not os.path.isdir(directory):
+                continue
+
+            for filename in os.listdir(directory):
+                if filename.lower() == normalized_name + ".png":
+                    image_path = os.path.join(directory, filename)
+
+                    try:
+                        return bpy.data.images.load(
+                            image_path,
+                            check_existing=True
+                        )
+                    except Exception as error:
+                        print("[DFF] Texture load failed:", image_path, error)
+
+        # 5. Preserve DragonFF's original fallback.
         if self.image_ext:
             path = os.path.dirname(self.file_name)
             image_name = "%s.%s" % (name, self.image_ext)
 
-            # see name.None note above / Share loaded images among imported materials
-            if (image_name in bpy.data.images and
-                    path == bpy.path.abspath(bpy.data.images[image_name].filepath)):
-                return bpy.data.images[image_name]
+            return load_image(
+                image_name,
+                path,
+                recursive=False,
+                place_holder=True,
+                check_existing=True
+            )
 
-            return load_image(image_name,
-                            path,
-                            recursive=False,
-                            place_holder=True,
-                            check_existing=True
-                            )
 
     #######################################################
     # TODO: Cyclomatic Complexity too high

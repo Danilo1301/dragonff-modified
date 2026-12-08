@@ -87,7 +87,7 @@ class SCENE_OT_dff_import_map(bpy.types.Operator):
             else:
                 # As the number of objects increases, loading performance starts to get crushed by scene updates, so
                 # we try to keep loading at least 5% of the total scene object count on each timer pulse.
-                num_objects_at_once = max(10, int(0.05 * len(bpy.data.objects)))
+                num_objects_at_once = 2 if getattr(self, "_full_map_mode", False) else max(10, int(0.05 * len(bpy.data.objects)))
                 instances_num = len(importer.object_instances)
 
                 for _ in range(num_objects_at_once):
@@ -101,8 +101,10 @@ class SCENE_OT_dff_import_map(bpy.types.Operator):
 
                     try:
                         importer.import_object_instance(context, inst)
-                    except:
-                        print("Can`t import model... skipping")
+                    except Exception as error:
+                        print("[DragonFF] Can't import instance {}: {}".format(inst.id, error))
+                        importer.debug_col_stats['errors'] = importer.debug_col_stats.get('errors', 0) + 1
+                        importer.debug_log("ERRO instancia id=%s: %s" % (inst.id, error))
 
                     self._progress_current += 1
 
@@ -111,7 +113,11 @@ class SCENE_OT_dff_import_map(bpy.types.Operator):
                 float(self._progress_current) / float(self._progress_total)
             ) if self._progress_total else 100
 
-            context.window_manager.progress_update(progress)
+            context.window_manager.progress_update(progress * 100.0)
+            remaining = max(0, self._progress_total - self._progress_current)
+            print("[DragonFF] Progress: {}/{} | {} remaining | {:.1f}%".format(
+                self._progress_current, self._progress_total, remaining, progress * 100.0
+            ))
 
             # Update dependency graph
             dg = context.evaluated_depsgraph_get()
@@ -120,6 +126,15 @@ class SCENE_OT_dff_import_map(bpy.types.Operator):
             self._updating = False
 
         if self._inst_loaded:
+            self._importer.write_debug_summary()
+            if getattr(self, "_full_map_mode", False):
+                print("[DragonFF] Full map import finished: {}/{} tasks".format(
+                    self._progress_current, self._progress_total
+                ))
+            else:
+                print("[DragonFF] Map import finished: {}/{} tasks".format(
+                    self._progress_current, self._progress_total
+                ))
             self.cancel(context)
             return {'FINISHED'}
 
@@ -136,6 +151,7 @@ class SCENE_OT_dff_import_map(bpy.types.Operator):
 
         self._inst_index = 0
         self._inst_loaded = False
+        self._full_map_mode = False
         self._progress_total += len(self._importer.object_instances)
 
         if self._importer.cull_instances:
@@ -165,6 +181,80 @@ class SCENE_OT_dff_import_map(bpy.types.Operator):
         wm = context.window_manager
         wm.progress_end()
         wm.event_timer_remove(self._timer)
+
+#######################################################
+class SCENE_OT_dff_import_full_map(bpy.types.Operator):
+    modal = SCENE_OT_dff_import_map.modal
+    cancel = SCENE_OT_dff_import_map.cancel
+
+    _timer = None
+    _updating = False
+    _progress_current = 0
+    _progress_total = 0
+    _importer = None
+    _inst_index = 0
+    _inst_loaded = False
+    _col_index = 0
+    _col_loaded = True
+    _cull_loaded = True
+    _full_map_mode = True
+
+    bl_idname = "scene.dragonff_import_full_map"
+    bl_label = "Import Full Map"
+    bl_description = "Import every IPL found in the selected folder"
+
+    def execute(self, context):
+        settings = context.scene.dff
+        ipl_folder = bpy.path.abspath(settings.full_ipl_folder)
+        game_root = bpy.path.abspath(settings.full_game_root) if settings.full_game_root else ""
+        dff_folder = bpy.path.abspath(settings.full_dff_folder) if settings.full_dff_folder else ""
+
+        if not os.path.isdir(ipl_folder):
+            self.report({'ERROR'}, "Select a valid IPL folder")
+            return {'CANCELLED'}
+        if not os.path.isdir(dff_folder):
+            self.report({'ERROR'}, "Select a valid DFF folder")
+            return {'CANCELLED'}
+        if game_root and not os.path.isdir(game_root):
+            self.report({'ERROR'}, "Game folder does not exist")
+            return {'CANCELLED'}
+
+        try:
+            self._importer = map_importer.map_importer.load_full_map(settings, ipl_folder, game_root)
+        except Exception as error:
+            self.report({'ERROR'}, str(error))
+            print("[DragonFF] Full map setup failed:", error)
+            return {'CANCELLED'}
+
+        self._progress_current = 0
+        self._progress_total = len(self._importer.object_instances)
+        self._inst_index = 0
+        self._inst_loaded = False
+        self._full_map_mode = True
+
+        if self._importer.cull_instances:
+            self._cull_loaded = False
+            self._progress_total += 1
+        else:
+            self._cull_loaded = True
+
+        if self._importer.col_files:
+            self._col_index = 0
+            self._col_loaded = False
+            self._progress_total += len(self._importer.col_files)
+        else:
+            self._col_loaded = True
+
+        print("\n[DragonFF] Starting full map import")
+        print("[DragonFF] Total tasks:", self._progress_total)
+        print("[DragonFF] Press ESC in the Blender window to cancel")
+
+        wm = context.window_manager
+        wm.progress_begin(0, 100.0)
+        self._timer = wm.event_timer_add(0.15, window=context.window)
+        wm.modal_handler_add(self)
+        return {'RUNNING_MODAL'}
+
 
 #######################################################
 class SCENE_OT_ipl_select(bpy.types.Operator, ImportHelper):

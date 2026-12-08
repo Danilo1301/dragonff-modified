@@ -17,7 +17,7 @@
 import bpy
 
 from .col_ot import FaceGroupsDrawer
-from .map_ot import SCENE_OT_ipl_select, OBJECT_OT_dff_add_cull
+from .map_ot import SCENE_OT_ipl_select, OBJECT_OT_dff_add_cull, SCENE_OT_dff_import_full_map
 from ..gtaLib.data import map_data
 
 #######################################################
@@ -151,6 +151,24 @@ class DFFSceneProps(bpy.types.PropertyGroup):
         subtype = 'DIR_PATH'
     )
 
+    full_ipl_folder : bpy.props.StringProperty(
+        name="IPLs folder",
+        description="Folder containing the IPL files to import",
+        subtype='DIR_PATH'
+    )
+
+    full_game_root : bpy.props.StringProperty(
+        name="Game folder (optional)",
+        description="GTA root folder, used to locate IDE files",
+        subtype='DIR_PATH'
+    )
+
+    full_dff_folder : bpy.props.StringProperty(
+        name="DFFs folder",
+        description="Folder containing DFF, TXD and COL files",
+        subtype='DIR_PATH'
+    )
+
     dff_folder : bpy.props.StringProperty(
         name = 'Dff folder',
         default = 'C:/Users/Danilo/Documents/GTA San Andreas All Dffs',
@@ -280,6 +298,39 @@ class MapImportPanel(bpy.types.Panel):
 
         row = layout.row()
         row.operator("scene.dragonff_map_import")
+
+#######################################################
+class FullMapImportPanel(bpy.types.Panel):
+    bl_label = "DragonFF - Full Map Import"
+    bl_idname = "SCENE_PT_dff_full_map_import"
+    bl_space_type = 'PROPERTIES'
+    bl_region_type = 'WINDOW'
+    bl_context = "scene"
+
+    def draw(self, context):
+        layout = self.layout
+        settings = context.scene.dff
+
+        layout.prop(settings, "game_version_dropdown", text="Game")
+        layout.prop(settings, "full_ipl_folder")
+        layout.prop(settings, "full_game_root")
+        layout.prop(settings, "full_dff_folder")
+
+        layout.separator()
+        box = layout.box()
+        box.label(text="Import options")
+        box.prop(settings, "load_txd", text="Load TXD textures")
+        if settings.load_txd:
+            box.prop(settings, "txd_pack")
+        box.prop(settings, "skip_lod")
+        box.prop(settings, "read_mat_split")
+        box.prop(settings, "create_backfaces")
+        box.prop(settings, "import_breakable")
+        box.prop(settings, "load_collisions")
+        box.prop(settings, "load_cull")
+
+        layout.separator()
+        layout.operator("scene.dragonff_import_full_map", icon='WORLD')
 
 #######################################################@
 class DFF_MT_AddMapObject(bpy.types.Menu):

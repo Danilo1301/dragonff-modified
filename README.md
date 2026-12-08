@@ -1,91 +1,59 @@
-# DragonFF 🐉
+# DragonFF (fork) 🐉
 
-# Modified things that I remember:
+This is a personal fork of **[DragonFF](https://github.com/Parik27/DragonFF)** by [Parik27](https://github.com/Parik27), a Blender add-on for importing and exporting GTA files.
 
-- Export all txds from a folder to an output folder
-- May contain code for when I was making a map for Unity
+For installation, supported formats, features and everything else about the add-on itself, please refer to the **[original repository](https://github.com/Parik27/DragonFF)**. This README only documents what I changed.
 
+Licensed under GPL-3.0-or-later, same as upstream. See [LICENSE](LICENSE).
 
-[![Discord](https://img.shields.io/discord/1286221154612281405.svg?label=&logo=discord&logoColor=ffffff&color=7389D8&labelColor=6A7EC2)](https://discord.gg/QxpkwNqeTr)
+## What's different in this fork
 
-DragonFF is a Blender Addon for import and export of GTA files.
+### Full Map Import
 
-At the moment, only Renderware files are supported. Support for formats other than .dff is planned.
+A new panel in *Scene Properties* (**DragonFF - Full Map Import**) that imports a whole map in one go instead of one IPL at a time.
 
-## Supported Features
+- Reads **every `.ipl`** found in a folder (subfolders included) and merges their instances.
+- Reads all `.ide` files from the game folder (`data/maps`) to resolve model and TXD names. If no game folder is set, it searches the IPL folder instead.
+- Separate DFF folder setting, so models can live anywhere (for example a folder with every extracted `.dff`/`.txd`).
+- Same options as the regular map import: skip LODs, load TXD, pack textures, backfaces, breakables, collisions and CULL zones.
+- Runs as a modal operator, so Blender stays responsive. Press `ESC` to cancel.
+- Textures are extracted to a `Textures` folder next to the `.blend` file (or next to the DFF folder if the file isn't saved).
 
-The following is a list of supported features by the addon
+Operator: `scene.dragonff_import_full_map`
 
-#### File Types
+### Collision import fixes (map importer)
 
-- [X] Model files
-- [X] Texture Files
-  - [X] Import
-  - [X] Export *(partial, experimental)*
-- [X] Collision files (including the ones packed in dff)
-  - [X] Import
-  - [X] Export
-- [ ] Map files (.ipl, .ide)
-  - [X] Import *(partial, experimental)*
-  - [ ] Export
-- [ ] Animation files
+When **Load Collisions** is enabled, collisions are now placed correctly for every instance:
 
-#### Model Features
+- Each instance gets its own copy of the model's collision (**ColMesh, ColBox and ColSphere**), positioned with the instance transform from the IPL.
+- Collision objects are **parented to the instance's root object** (e.g. `mlamppost.010` contains its own `ColBox`/`ColSphere` objects as children), so moving the instance moves its collision with it.
+- Collisions are looked up by model name through an index built while importing the `.col` files, which is much faster on large maps than scanning every object in the scene.
+- Collision copies are hidden by default, like in the original importer. The original `.col` objects stay in the `<Game> Collisions` collection and act as templates.
 
-- [X] Skinned mesh support
-- [X] Multiple UV Maps
-- [X] Mass export
-- [X] Material Effects
-  - [X] Environment Mapping
-  - [X] Bump Mapping and Bump & Environment Mapping
-  - [X] Dual Texture Mapping
-  - [X] UV Animation and Dual Texture & UV Animation
-- [X] Rockstar Extensions 
-  - [X] Specular Material
-  - [X] Reflection Material
-  - [X] Breakable
-  - [X] Pipeline Set
-  - [X] Night Vertex Color
-  - [X] 2D Effects
+Previously the collision objects were left at the origin, untransformed, in the middle of the scene.
+
+### Debug log
+
+Every map import writes `dragonff_collision_debug.log` next to the `.blend` file (or to the system temp folder if the file isn't saved). It's overwritten on each import and contains:
+
+- Import settings and how many `.col` files were found
+- The first placed collision objects and the parent each one received
+- A final summary: instances with/without collision, collision objects placed, DFFs not found, errors, and the models that had no collision
+
+Useful to see why a model is missing its collision. The log is only written when the import finishes, so don't cancel with `ESC` if you want the summary.
+
+### Batch TXD extraction
+
+Extract every texture from all `.txd` files in a folder to PNG images in an output folder (`scene.dff_txd_extract`).
+
+### Other
+
+Some leftover code from when I was building a map for Unity may still be around. It doesn't affect the normal add-on workflow.
 
 ## Installation
 
-There are two ways to install DragonFF.
+Download this repository as a `.zip` and install it from *Blender Preferences → Add-ons → Install from Disk*, then enable **DragonFF**. If you already had DragonFF installed, remove it first (or restart Blender after installing) so the old code isn't kept in memory.
 
-### From Blender Extensions
+## Credits
 
-In Blender 4.2 and above, you can install DragonFF directly from within Blender.
-
-![image](https://github.com/user-attachments/assets/02868d1c-273b-47a2-927d-083aa5d45605)
-
-1. Go to Blender Preferences.
-2. In the Get Extensions Tab, search for DragonFF
-3. Click Install
-
-## Manually
-
-In older versions of Blender or to get the newest changes (that may be unstable), use the following instructions to install Blender from GitHub.
-
-1. [Download](https://github.com/Parik27/DragonFF/archive/refs/heads/master.zip) the addon zip file from the latest master branch
-2. Import the downloaded .zip file by selecting it from *(User) Preferences/Addons/Install from File*
-3. Set the addon "GTA DragonFF" to enabled
-4. Import dff from Import tab or an IPL/IFP from the panel in *Scene Settings*
-
-## Python Module
-
-The python scripts have been designed with reusability in mind. As of now, the dff module is standalone, and can be used with any other Python instance without the need for Blender API.
-
-#### Standalone Modules
-
-* [X] - DFF - `dff.py`
-* [X] - TXD - `txd.py`
-* [X] - COL - `col.py`
-* [X] - IPL/IDE - `map.py` *(partial, experimental)*
-* [ ] - IFP - `ifp.py`
-
-#### Contributors
-
-The following have contributed significantly to the project:
-
-* [swift502](https://github.com/swift502) - For the map importer.
-* [Psycrow101](https://github.com/Psycrow101) - For delta morphs importer.
+All the credit for the add-on goes to the original authors. See the [upstream repository](https://github.com/Parik27/DragonFF) and its contributors, including [swift502](https://github.com/swift502) (map importer) and [Psycrow101](https://github.com/Psycrow101) (delta morphs importer).

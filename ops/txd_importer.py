@@ -26,6 +26,7 @@ class txd_importer:
 
     skip_mipmaps = True
     pack = True
+    export_directory = ""
 
     __slots__ = [
         'txd',
@@ -44,26 +45,6 @@ class txd_importer:
 
     #######################################################
     def _create_image(name, rgba, width, height, pack=False):
-        print("\n========== TEXTURE DEBUG ==========")
-        print("Name:", name)
-        print("Size:", width, "x", height)
-        print("RGBA length:", len(rgba))
-
-        if rgba:
-            print("First 32 bytes:", list(rgba[:32]))
-            print("Min:", min(rgba))
-            print("Max:", max(rgba))
-
-            # Verifica se todos os bytes são zero
-            all_zero = all(b == 0 for b in rgba)
-            print("ALL ZERO:", all_zero)
-
-            # Quantos pixels possuem algum valor diferente de zero
-            non_zero = sum(1 for b in rgba if b != 0)
-            print("Non-zero bytes:", non_zero, "/", len(rgba))
-
-        print("==================================\n")
-
         pixels = []
 
         for h in range(height - 1, -1, -1):
@@ -74,6 +55,7 @@ class txd_importer:
                 rgba[offset:offset + width * 4]
             ))
 
+        # Preserve the original DragonFF image datablock.
         image = bpy.data.images.new(
             name,
             width,
@@ -83,67 +65,39 @@ class txd_importer:
 
         image.pixels = pixels
 
-        # ==================================================
-        # SALVAR PNG COM PIL
-        # ==================================================
+        # Export a PNG copy without modifying the Blender image.
+        texture_dir = txd_importer.export_directory
 
-        if not bpy.data.filepath:
-            print("[ERRO] O .blend ainda não foi salvo!")
-            return image
-
-        texture_dir = os.path.join(
-            os.path.dirname(bpy.data.filepath),
-            "Textures"
-        )
-
-        os.makedirs(texture_dir, exist_ok=True)
-
-        # Mantém o nome original da imagem.
-        # Apenas transforma / e \ em _
-        # para formar um nome de arquivo válido.
-
-        safe_name = name.replace("/", "_")
-        safe_name = safe_name.replace("\\", "_")
-
-        save_path = os.path.abspath(
-            os.path.join(
-                texture_dir,
-                safe_name + ".png"
-            )
-        )
-
-        print("=== SALVANDO TEXTURA COM PIL ===")
-        print("Image name:", name)
-        print("Save path:", save_path)
-
-        try:
-            # Os bytes RGBA vindos do TXD
-            # já são exatamente o que queremos salvar.
-            png = PILImage.frombytes(
-                "RGBA",
-                (width, height),
-                bytes(rgba)
+        if not texture_dir and bpy.data.filepath:
+            texture_dir = os.path.join(
+                os.path.dirname(bpy.data.filepath),
+                "Textures"
             )
 
-            # O código original do DragonFF inverte
-            # verticalmente os pixels antes de colocar
-            # na imagem do Blender.
-            png = png.transpose(PILImage.FLIP_TOP_BOTTOM)
+        if texture_dir:
+            os.makedirs(texture_dir, exist_ok=True)
 
-            png.save(
-                save_path,
-                "PNG"
+            name_parts = name.replace("\\", "/").split("/")
+            texture_name = (
+                name_parts[-2]
+                if len(name_parts) > 1 and name_parts[-1].isdigit()
+                else name_parts[-1]
             )
 
-            print("[OK] PNG salva com PIL")
-            print("Existe:", os.path.exists(save_path))
+            safe_name = bpy.path.clean_name(texture_name) or "texture"
+            save_path = os.path.join(texture_dir, safe_name + ".png")
 
-        except Exception as e:
-            print("[ERRO] PIL:", repr(e))
+            try:
+                png = PILImage.frombytes("RGBA", (width, height), bytes(rgba))
 
-        # IMPORTANTE:
-        # Continua retornando a imagem original do Blender.
-        # Não remove nem recarrega.
+                png.save(save_path, "PNG")
+
+                print(f"[TXD] Exported: {save_path}")
+
+            except Exception as error:
+                print(f"[TXD] Failed to export {safe_name}: {error}")
+
+        # Return the original in-memory image used by DragonFF.
         return image
 
     #######################################################

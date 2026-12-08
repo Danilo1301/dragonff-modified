@@ -16,7 +16,10 @@
 
 import bpy
 import os
+import time
+import tempfile
 from ..gtaLib import map as map_utilites
+from ..gtaLib.data import map_data as map_definitions
 from ..ops import dff_importer, col_importer, txd_importer
 from .cull_importer import cull_importer
 from .importer_common import hide_object
@@ -35,11 +38,89 @@ class map_importer:
     cull_collection = None
     map_section = ""
     settings = None
+    dff_folder = ""
+    col_index = {}
+    dff_collections = {}
+    debug_col_stats = {}
+    debug_log_path = ""
+    debug_missing_models = {}
+    debug_embedded = {}
+
+    #######################################################
+    @staticmethod
+    def init_debug_log(title):
+        self = map_importer
+        self.debug_col_stats = {
+            'instances': 0, 'placed_objs': 0, 'inst_with_col': 0,
+            'inst_without_col': 0, 'dff_not_found': 0, 'errors': 0,
+            'logged_placements': 0,
+        }
+        self.debug_missing_models = {}
+        self.debug_embedded = {}
+
+        base = os.path.dirname(bpy.data.filepath) if bpy.data.filepath else tempfile.gettempdir()
+        self.debug_log_path = os.path.join(base, "dragonff_collision_debug.log")
+        try:
+            with open(self.debug_log_path, "w", encoding="utf-8") as f:
+                f.write("DragonFF collision debug - %s\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+                f.write("BUILD: parented-v2 (colisoes filhas da instancia)\n")
+                f.write("%s\n" % title)
+                f.write("=" * 60 + "\n")
+        except OSError:
+            self.debug_log_path = ""
+        print("[DragonFF] Log de debug:", self.debug_log_path)
+
+    #######################################################
+    @staticmethod
+    def debug_log(msg):
+        path = map_importer.debug_log_path
+        if not path:
+            return
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(msg + "\n")
+        except OSError:
+            pass
+
+    #######################################################
+    @staticmethod
+    def write_debug_summary():
+        self = map_importer
+        st = self.debug_col_stats
+        if not st:
+            return
+        log = self.debug_log
+        log("")
+        log("=" * 60)
+        log("RESUMO FINAL")
+        log("  instancias processadas ......: %d" % st['instances'])
+        log("  instancias COM colisao ......: %d" % st['inst_with_col'])
+        log("  instancias SEM colisao ......: %d" % st['inst_without_col'])
+        log("  objetos de colisao colocados : %d" % st['placed_objs'])
+        log("  DFFs nao encontrados ........: %d" % st['dff_not_found'])
+        log("  erros em instancias .........: %d" % st['errors'])
+        log("  modelos no col_index ........: %d" % len(self.col_index))
+        log("  DFFs com colisao embutida ...: %d" % len(self.debug_embedded))
+        if self.debug_missing_models:
+            top = sorted(self.debug_missing_models.items(), key=lambda kv: -kv[1])[:30]
+            log("")
+            log("Modelos SEM colisao (top 30, modelo: qtd de instancias):")
+            for name, count in top:
+                log("  %s: %d" % (name, count))
+            sample = list(self.col_index.keys())[:10]
+            log("Exemplo de chaves do col_index: %s" % sample)
+        if self.debug_embedded:
+            log("")
+            log("DFFs com colisao embutida (nao recebem transformacao!):")
+            for name, count in list(self.debug_embedded.items())[:20]:
+                log("  %s: %d objetos" % (name, count))
 
     #######################################################
     @staticmethod
     def import_object_instance(context, inst):
         self = map_importer
+        self.debug_col_stats['instances'] = self.debug_col_stats.get('instances', 0) + 1
+        instance_root = None
 
         # Skip LODs if user selects this
         if hasattr(inst, 'lod') and int(inst.lod) == -1 and self.settings.skip_lod:
@@ -90,6 +171,8 @@ class map_importer:
                     self.apply_transformation_to_object(
                         obj, inst
                     )
+                    if instance_root is None:
+                        instance_root = obj
 
             cached_2dfx = [obj for obj in model_cache if obj.dff.type == "2DFX"]
             for obj in cached_2dfx:
@@ -121,12 +204,13 @@ class map_importer:
             dff_filename = "%s.dff" % model
             txd_filename = "%s.txd" % txd
 
-            dff_filepath = map_utilites.MapDataUtility.find_path_case_insensitive(self.settings.dff_folder, dff_filename)
-            txd_filepath = map_utilites.MapDataUtility.find_path_case_insensitive(self.settings.dff_folder, txd_filename)
+            dff_filepath = map_utilites.MapDataUtility.find_path_case_insensitive(self.dff_folder, dff_filename)
+            txd_filepath = map_utilites.MapDataUtility.find_path_case_insensitive(self.dff_folder, txd_filename)
 
             # Import dff from a file if file exists
             if not dff_filepath:
-                print("DFF not found:", os.path.join(self.settings.dff_folder, dff_filename))
+                print("DFF not found:", os.path.join(self.dff_folder, dff_filename))
+                self.debug_col_stats['dff_not_found'] = self.debug_col_stats.get('dff_not_found', 0) + 1
                 return
 
             txd_images = {}
@@ -140,13 +224,11 @@ class map_importer:
                         }
                     ).images
                 else:
-                    print("TXD not found:", os.path.join(self.settings.dff_folder, txd_filename))
+                    print("TXD not found:", os.path.join(self.dff_folder, txd_filename))
 
             importer = dff_importer.import_dff(
                 {
-                    'file_name'      : "%s/%s.dff" % (
-                        self.settings.dff_folder, model
-                    ),
+                    'file_name'      : dff_filepath,
                     'txd_images'       : txd_images,
                     'image_ext'        : 'PNG',
                     'connect_bones'    : False,
@@ -167,6 +249,8 @@ class map_importer:
                 map_importer.apply_transformation_to_object(
                     obj, inst
                 )
+            if root_objects:
+                instance_root = root_objects[0]
 
             # Set root object as 2DFX parent
             if root_objects:
@@ -183,26 +267,72 @@ class map_importer:
             self.object_instances_collection.children.link(importer.current_collection)
 
             # Save into buffer
+            self.dff_collections[inst.id] = importer.current_collection
             self.model_cache[inst.id] = collection_objects
+            embedded_count = sum(
+                1 for c in importer.current_collection.children_recursive
+                for o in c.objects if o.dff.type == 'COL'
+            )
+            if embedded_count:
+                self.debug_embedded[model] = embedded_count
             print(str(inst.id), 'loaded new')
 
-        # Look for collision mesh
-        name = self.model_cache[inst.id][0].name
-        for obj in bpy.data.objects:
-            if obj.dff.type == 'COL' and obj.name.endswith("%s.ColMesh" % name):
-                new_obj = bpy.data.objects.new(obj.name, obj.data)
-                new_obj.dff.type = 'COL'
-                new_obj.location = obj.location
-                new_obj.rotation_quaternion = obj.rotation_quaternion
-                new_obj.scale = obj.scale
-                map_importer.apply_transformation_to_object(
-                    new_obj, inst
-                )
-                if '{}.dff'.format(name) in bpy.data.collections:
-                    bpy.data.collections['{}.dff'.format(name)].objects.link(
-                        new_obj
-                    )
-                hide_object(new_obj)
+        # Place collision objects (mesh, boxes and spheres) for this instance
+        self.place_instance_collisions(context, inst, model, instance_root)
+
+    #######################################################
+    @staticmethod
+    def place_instance_collisions(context, inst, model, instance_root=None):
+        self = map_importer
+
+        stats = self.debug_col_stats
+        originals = self.col_index.get(model.lower())
+        if not originals:
+            stats['inst_without_col'] += 1
+            self.debug_missing_models[model] = self.debug_missing_models.get(model, 0) + 1
+            return
+        stats['inst_with_col'] += 1
+
+        target = self.dff_collections.get(inst.id)
+        if target is None:
+            target = bpy.data.collections.get('{}.dff'.format(model))
+        if target is None:
+            target = context.collection
+
+        for obj in originals:
+            new_obj = bpy.data.objects.new(obj.name, obj.data)
+            new_obj.dff.type = 'COL'
+            for prop in obj.dff.keys():
+                new_obj.dff[prop] = obj.dff[prop]
+            if obj.type == 'EMPTY':
+                new_obj.empty_display_type = obj.empty_display_type
+
+            target.objects.link(new_obj)
+
+            local = obj.matrix_basis.copy()
+            if instance_root is not None:
+                # Child of the instance: keeps the local transform of the
+                # collision shape and follows the instance when moved
+                new_obj.parent = instance_root
+                new_obj.matrix_parent_inverse.identity()
+                new_obj.matrix_basis = local
+            else:
+                # No root object available: bake the instance transform
+                inst_obj = bpy.data.objects.new("_tmp_inst", None)
+                map_importer.apply_transformation_to_object(inst_obj, inst)
+                inst_matrix = inst_obj.matrix_basis.copy()
+                bpy.data.objects.remove(inst_obj)
+                new_obj.matrix_basis = inst_matrix @ local
+
+            hide_object(new_obj)
+
+            stats['placed_objs'] += 1
+            if stats['logged_placements'] < 10:
+                stats['logged_placements'] += 1
+                self.debug_log("PLACED '%s' -> pai '%s' | colecao '%s' | inst=(%s, %s, %s)" % (
+                    new_obj.name,
+                    new_obj.parent.name if new_obj.parent else None,
+                    target.name, inst.posX, inst.posY, inst.posZ))
 
     #######################################################
     @staticmethod
@@ -214,12 +344,23 @@ class map_importer:
 
         collection = bpy.data.collections.new(filename)
         self.collision_collection.children.link(collection)
-        col_list = col_importer.import_col_file(os.path.join(self.settings.dff_folder, filename), filename)
+        col_list = col_importer.import_col_file(os.path.join(self.dff_folder, filename), filename)
 
         # Move all collisions to a top collection named for the file they came from
         for c in col_list:
             context.scene.collection.children.unlink(c)
             collection.children.link(c)
+
+            # Index the original collision objects by model name so each
+            # instance can find its own collision quickly
+            model_name = c.name[len(filename) + 1:].lower()
+            bucket = self.col_index.setdefault(model_name, [])
+            for obj in c.objects:
+                if obj.dff.type == 'COL':
+                    bucket.append(obj)
+
+        self.debug_log("COL importado: %s | %d modelos | col_index total=%d" % (
+            filename, len(col_list), len(self.col_index)))
 
     #######################################################
     @staticmethod
@@ -290,12 +431,16 @@ class map_importer:
         self = map_importer
 
         self.model_cache = {}
+        self.col_index = {}
+        self.dff_collections = {}
         self.col_files = []
         self.object_instances_collection = None
         self.mesh_collection = None
         self.collision_collection = None
         self.cull_collection = None
         self.settings = settings
+        self.dff_folder = bpy.path.abspath(settings.dff_folder)
+        txd_importer.export_directory = ""
 
         if self.settings.use_custom_map_section:
             self.map_section = self.settings.custom_ipl_path
@@ -311,6 +456,7 @@ class map_importer:
 
         self.object_instances = map_data.object_instances
         self.object_data = map_data.object_data
+        self.init_debug_log("Map section: %s" % self.map_section)
 
         if self.settings.load_cull:
             self.cull_instances = map_data.cull_instances
@@ -321,7 +467,7 @@ class map_importer:
 
             # Get a list of the .col files available
             col_files_all = set()
-            for filename in os.listdir(self.settings.dff_folder):
+            for filename in os.listdir(self.dff_folder):
                 if filename.lower().endswith(".col"):
                     col_files_all.add(filename)
 
@@ -343,6 +489,103 @@ class map_importer:
                             self.col_files.append(filename)
 
     #######################################################
+    @staticmethod
+    def load_full_map(settings, ipl_folder, game_root=""):
+        """Load all IPL files from a folder and merge their instances."""
+        self = map_importer
+
+        ipl_files = []
+        for root, _, files in os.walk(ipl_folder):
+            for filename in files:
+                if filename.lower().endswith(".ipl"):
+                    ipl_files.append(os.path.join(root, filename))
+        ipl_files.sort(key=lambda path: path.lower())
+
+        if not ipl_files:
+            raise RuntimeError("No IPL files were found in the selected folder")
+
+        game_root = bpy.path.abspath(game_root) if game_root else ""
+        ide_root = game_root if game_root and os.path.isdir(game_root) else ipl_folder
+        ide_search = os.path.join(ide_root, "data", "maps") if game_root else ide_root
+        ide_paths = []
+        if os.path.isdir(ide_search):
+            for root, _, files in os.walk(ide_search):
+                for filename in files:
+                    if filename.lower().endswith(".ide"):
+                        ide_paths.append(os.path.join(root, filename))
+
+        definitions = map_definitions.data[settings.game_version_dropdown].copy()
+        ide = {}
+        for ide_path in sorted(ide_paths, key=lambda path: path.lower()):
+            print("[Full Map] Reading IDE:", ide_path)
+            sections = map_utilites.MapDataUtility.read_file(
+                ide_path, definitions['structures'], definitions['IDE_aliases']
+            )
+            ide = map_utilites.MapDataUtility.merge_dols(ide, sections)
+
+        object_data = {}
+        for section_name in ('objs', 'tobj'):
+            for entry in ide.get(section_name, []):
+                object_data[entry.id] = entry
+
+        if not object_data:
+            raise RuntimeError(
+                "No IDE model definitions were found. Select the GTA game folder "
+                "or choose a folder that also contains the map IDE files."
+            )
+
+        object_instances = []
+        cull_instances = []
+        for ipl_path in ipl_files:
+            print("[Full Map] Reading IPL:", ipl_path)
+            sections = map_utilites.MapDataUtility.read_file(
+                ipl_path, definitions['structures'], definitions['IPL_aliases']
+            )
+            object_instances.extend(sections.get('inst', []))
+            cull_instances.extend(sections.get('cull', []))
+
+        self.model_cache = {}
+        self.col_index = {}
+        self.dff_collections = {}
+        self.col_files = []
+        self.object_instances_collection = None
+        self.mesh_collection = None
+        self.collision_collection = None
+        self.cull_collection = None
+        self.settings = settings
+        self.dff_folder = bpy.path.abspath(settings.full_dff_folder)
+        txd_importer.export_directory = os.path.join(
+            os.path.dirname(bpy.data.filepath) if bpy.data.filepath else self.dff_folder,
+            "Textures"
+        )
+        self.map_section = os.path.basename(os.path.normpath(ipl_folder)) + " - Full Map"
+        self.object_instances = object_instances
+        self.object_data = object_data
+        self.cull_instances = cull_instances if settings.load_cull else []
+
+        if settings.load_collisions and os.path.isdir(self.dff_folder):
+            col_files_all = [name for name in os.listdir(self.dff_folder)
+                             if name.lower().endswith('.col')]
+            for instance in object_instances:
+                obj_data = object_data.get(instance.id)
+                if obj_data is None or not hasattr(obj_data, 'filename'):
+                    continue
+                prefix = obj_data.filename.split('/')[-1][:-4].lower()
+                for filename in col_files_all:
+                    if filename.lower().startswith(prefix) and filename not in self.col_files:
+                        if not bpy.data.collections.get(filename):
+                            self.col_files.append(filename)
+
+        self.init_debug_log("Full Map: %s" % ipl_folder)
+        self.debug_log("load_collisions = %s" % settings.load_collisions)
+        self.debug_log("dff_folder      = %s" % self.dff_folder)
+        self.debug_log("instancias IPL  = %d" % len(object_instances))
+        self.debug_log(".col a importar = %d %s" % (len(self.col_files), self.col_files[:5]))
+        print("[Full Map] IPL files:", len(ipl_files))
+        print("[Full Map] IDE files:", len(ide_paths))
+        print("[Full Map] Instances:", len(object_instances))
+        return self
+
     @staticmethod
     def apply_transformation_to_object(obj, inst):
         obj.location.x = float(inst.posX)
